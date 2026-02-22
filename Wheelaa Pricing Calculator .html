@@ -1,0 +1,828 @@
+<meta name='viewport' content='width=device-width, initial-scale=1'/><!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Wheelaa · unified pricing calculator</title>
+    <!-- jsPDF + autoTable (kept external) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf-autotable/3.5.31/jspdf.plugin.autotable.min.js"></script>
+    <style>
+        *{box-sizing:border-box; font-family:'Segoe UI', Roboto, sans-serif;}
+        body{background:linear-gradient(145deg,#e9eff6,#f1f5f9); margin:0; padding:20px;}
+        .container{max-width:1000px; margin:0 auto; background:white; border-radius:28px; padding:28px 30px; box-shadow:0 25px 45px -12px rgba(0,20,30,0.25);}
+        h1{font-size:1.9rem; font-weight:600; margin:0 0 20px 0; letter-spacing:-0.02em; color:#0b2b3b; border-left:6px solid #0fba83; padding-left:20px;}
+        .field{background:#f8fcff; border:1px solid #dde7f0; border-radius:18px; padding:18px 22px; margin-bottom:16px; transition:0.15s;}
+        .field:focus-within{border-color:#0fba83; box-shadow:0 0 0 3px rgba(15,186,131,0.15);}
+        label{font-weight:600; font-size:0.9rem; color:#1a4054; display:block; margin-bottom:8px; letter-spacing:0.3px;}
+        input, select{width:100%; padding:10px 14px; border:1px solid #cbd5e1; border-radius:12px; font-size:0.95rem; background:white; transition:0.1s;}
+        input:focus, select:focus{outline:none; border-color:#0fba83; box-shadow:0 0 0 3px rgba(15,186,131,0.2);}
+        .inline-flex{display:flex; gap:10px; align-items:center;}
+        .inline-flex select{width:130px; flex-shrink:0;}
+        .calc-value{font-size:0.8rem; color:#2c5f7a; margin-top:6px; background:#e6f0f9; padding:4px 12px; border-radius:30px; display:inline-block;}
+        .result-panel{background:linear-gradient(115deg,#0b2b3b,#115e6b); color:white; border-radius:22px; padding:24px 28px; margin:25px 0 15px;}
+        .result-panel .big-number{font-size:2.9rem; font-weight:700; line-height:1.2;}
+        .profit-box{background:#e6f7f0; border-radius:22px; padding:22px; border:1px solid #b0e3d0; color:#065f46;}
+        .profit-box span{font-weight:700; font-size:1.3rem;}
+        button{background:#0b2b3b; border:none; color:white; font-weight:600; padding:15px 25px; border-radius:40px; font-size:1rem; cursor:pointer; width:100%; transition:0.2s; margin-top:10px;}
+        button:hover{background:#1f4e5f;}
+        .file-upload{margin-top:12px; background:#f0f6fe; border-radius:40px; padding:5px 10px 5px 20px; display:flex; align-items:center; gap:10px;}
+        .file-upload input{background:transparent; border:1px dashed #4b7b8c;}
+    </style>
+</head>
+<body>
+<div class="container">
+    <h1>⚙️ WHEELAA · PROFESSIONAL PRICING (RTO ×2.5 adjustable)</h1>
+
+    <!-- static top fields -->
+    <div class="field">
+        <label>📦 Product title</label>
+        <input type="text" id="productTitle" placeholder="e.g. Premium tyre set">
+        <label>🔗 Product link</label>
+        <input type="text" id="productLink" placeholder="https://...">
+    </div>
+
+    <div class="field">
+        <label>💰 Original product cost (₹)</label>
+        <input type="number" id="productCost" step="0.01" value="0">
+    </div>
+
+    <div class="field">
+        <label>🚚 Shipping charges (₹)</label>
+        <input type="number" id="shippingCost" step="0.01" value="0">
+        <div class="calc-value" id="shippingCalc">Shipping added: ₹0.00</div>
+    </div>
+
+    <!-- dynamic fields will be injected here -->
+    <div id="fields"></div>
+
+    <div class="field">
+        <label>💳 Payment gateway charges (%)</label>
+        <input type="number" id="gatewayPercent" step="0.1" value="0">
+        <div class="calc-value" id="gatewayCalc">Gateway cost: ₹0.00</div>
+    </div>
+
+    <div class="field">
+        <label>🎯 Target profit</label>
+        <select id="profitType">
+            <option value="price">Fixed ₹</option>
+            <option value="percent">Margin %</option>
+        </select>
+        <input type="number" id="profitValue" step="0.01" value="0">
+        <div class="calc-value" id="profitCalc">Target profit: ₹0.00</div>
+    </div>
+
+    <!-- main result -->
+    <div class="result-panel">
+        <div style="font-size:0.95rem; opacity:0.9;">REQUIRED SELLING PRICE</div>
+        <div class="big-number">₹ <span id="finalPrice">0.00</span></div>
+    </div>
+
+    <div class="profit-box">
+        <div style="display:flex; justify-content:space-between; flex-wrap:wrap;">
+            <span>📈 Net profit: ₹ <span id="netProfit">0.00</span></span>
+            <span>📊 Margin: <span id="profitMargin">0.00</span>%</span>
+        </div>
+    </div>
+
+    <button id="pdfExportBtn">📄 DOWNLOAD PROFESSIONAL PDF REPORT</button>
+
+    <!-- single import button (clean) -->
+    <div class="file-upload">
+        <span style="color:#115e6b;">📂 Load previous PDF:</span>
+        <input type="file" id="pdfImport" accept="application/pdf">
+    </div>
+</div>
+
+<!-- ========== consolidated script ========== -->
+<script>
+(function() {
+    // ----- CONSTANTS & HELPERS -----
+    const CURRENCY = new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const FIELD_NAMES = [
+        "RTO",
+        "Affiliate Share",
+        "SGST",
+        "GST",
+        "Abandoned Email Discount",
+        "Store Discount",
+        "Extra Discount"
+    ];
+
+    // safe number parser
+    function num(id, fallback = 0) {
+        const el = document.getElementById(id);
+        if (!el) return fallback;
+        const val = parseFloat(el.value);
+        return isNaN(val) ? fallback : val;
+    }
+
+    // ----- CREATE DYNAMIC FIELDS (once) -----
+    const fieldsContainer = document.getElementById('fields');
+    if (fieldsContainer) {
+        FIELD_NAMES.forEach(name => {
+            const div = document.createElement('div');
+            div.className = 'field';
+            div.innerHTML = `
+                <label>⚡ ${name}</label>
+                <div class="inline-flex">
+                    <select id="${name}_type">
+                        <option value="price">Fixed ₹</option>
+                        <option value="percent">Percentage</option>
+                    </select>
+                    <input type="number" id="${name}_value" step="0.01" value="0">
+                </div>
+                <div class="calc-value" id="${name}_calc">–</div>
+            `;
+            fieldsContainer.appendChild(div);
+        });
+    }
+
+    // ----- RTO MULTIPLIER (injects after RTO field) -----
+    function injectRtoMultiplier() {
+        const rtoField = document.getElementById('RTO_value')?.closest('.field');
+        if (!rtoField || document.getElementById('rtoMultiplier')) return;
+        const multDiv = document.createElement('div');
+        multDiv.style.marginTop = '12px';
+        multDiv.style.background = '#e9f2fa';
+        multDiv.style.padding = '10px 16px';
+        multDiv.style.borderRadius = '16px';
+        multDiv.innerHTML = `
+            <label style="margin-bottom:4px;">🔁 RTO multiplier (adjustable)</label>
+            <input type="number" id="rtoMultiplier" step="0.1" value="2.5" style="width:120px;">
+        `;
+        rtoField.appendChild(multDiv);
+    }
+
+    // ----- CORE CALCULATION (sequential division, final version) -----
+    window.calculate = function() {
+        // read basics
+        const productCost = num('productCost');
+        const shippingCost = num('shippingCost');
+        const gatewayPercent = num('gatewayPercent');
+        const profitType = document.getElementById('profitType')?.value || 'price';
+        const profitValue = num('profitValue');
+        const rtoMultiplier = num('rtoMultiplier', 2.5);
+
+        // RTO amount
+        const rtoType = document.getElementById('RTO_type')?.value || 'price';
+        const rtoRaw = num('RTO_value');
+        let rtoAmount = 0;
+        if (rtoType === 'percent') {
+            rtoAmount = productCost * (rtoRaw / 100) * rtoMultiplier;
+        } else {
+            rtoAmount = rtoRaw * rtoMultiplier;
+        }
+
+        // start with cost + shipping + RTO
+        let price = productCost + shippingCost + rtoAmount;
+
+        // helper: apply percentage markup (division) or fixed addition
+        function applyStep(current, type, val) {
+            if (val === 0) return current;
+            if (type === 'percent') {
+                // percentage taken from final price => divide by (1 - %/100)
+                return current / (1 - val / 100);
+            } else {
+                return current + val;
+            }
+        }
+
+        // order: affiliate, SGST, GST, abandoned email, store, extra discount
+        const stepFields = [
+            'Affiliate Share',
+            'SGST',
+            'GST',
+            'Abandoned Email Discount',
+            'Store Discount',
+            'Extra Discount'
+        ];
+
+        stepFields.forEach(name => {
+            const type = document.getElementById(name + '_type')?.value || 'percent';
+            const val = num(name + '_value');
+            price = applyStep(price, type, val);
+        });
+
+        // gateway (always percent)
+        if (gatewayPercent !== 0) {
+            price = price / (1 - gatewayPercent / 100);
+        }
+
+        // profit
+        if (profitValue !== 0) {
+            if (profitType === 'percent') {
+                price = price / (1 - profitValue / 100);
+            } else {
+                price = price + profitValue;
+            }
+        }
+
+        const finalPrice = price;
+
+        // ----- update all calc displays -----
+        document.getElementById('shippingCalc').innerHTML = `Shipping added: ₹ ${CURRENCY.format(shippingCost)}`;
+
+        // RTO special display
+        const rtoTypeNow = document.getElementById('RTO_type')?.value || 'price';
+        const rtoVal = num('RTO_value');
+        let rtoDisplay = '';
+        if (rtoTypeNow === 'percent') {
+            const base = productCost * (rtoVal / 100);
+            const multiplied = base * rtoMultiplier;
+            rtoDisplay = `Base: ₹ ${CURRENCY.format(base)} | After ${rtoMultiplier}×: ₹ ${CURRENCY.format(multiplied)}`;
+        } else {
+            rtoDisplay = `Base: ₹ ${CURRENCY.format(rtoVal)} | After ${rtoMultiplier}×: ₹ ${CURRENCY.format(rtoVal * rtoMultiplier)}`;
+        }
+        document.getElementById('RTO_calc').innerHTML = rtoDisplay;
+
+        // other fields
+        FIELD_NAMES.forEach(name => {
+            if (name === 'RTO') return; // already done
+            const type = document.getElementById(name + '_type')?.value || 'price';
+            const val = num(name + '_value');
+            let amount = 0;
+            if (type === 'percent') {
+                amount = finalPrice * (val / 100);
+                document.getElementById(name + '_calc').innerHTML = `Calculated: ₹ ${CURRENCY.format(amount)}`;
+            } else {
+                amount = val;
+                document.getElementById(name + '_calc').innerHTML = `Fixed: ₹ ${CURRENCY.format(amount)}`;
+            }
+        });
+
+        // gateway
+        const gatewayCost = finalPrice * (gatewayPercent / 100);
+        document.getElementById('gatewayCalc').innerHTML = `Gateway cost: ₹ ${CURRENCY.format(gatewayCost)}`;
+
+        // profit
+        let targetProfit = (profitType === 'percent') ? finalPrice * (profitValue / 100) : profitValue;
+        document.getElementById('profitCalc').innerHTML = `Target profit: ₹ ${CURRENCY.format(targetProfit)}`;
+
+        // final numbers
+        document.getElementById('finalPrice').innerText = CURRENCY.format(finalPrice);
+        document.getElementById('netProfit').innerText = CURRENCY.format(targetProfit);
+        const margin = (finalPrice > 0) ? (targetProfit / finalPrice) * 100 : 0;
+        document.getElementById('profitMargin').innerText = margin.toFixed(2);
+    };
+
+    // ========== UPDATED PDF EXPORT (clean layout, centered columns, no extra text, filename from title) ==========
+    window.exportPDF = function() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const pageWidth = doc.internal.pageSize.getWidth();
+        const pageHeight = doc.internal.pageSize.getHeight();
+        const margin = 14;
+        let y = margin + 5;
+
+        // helper: format with Rs. instead of ₹ (avoids font issues)
+        const fmt = (val) => 'Rs. ' + CURRENCY.format(val).replace('₹', '').trim();
+
+        // collect data for hidden section + display
+        const data = {
+            id: 'WHEELAA_SECURE_V3',
+            productTitle: document.getElementById('productTitle')?.value || '',
+            productLink: document.getElementById('productLink')?.value || '',
+            productCost: num('productCost'),
+            shippingCost: num('shippingCost'),
+            gatewayPercent: num('gatewayPercent'),
+            profitType: document.getElementById('profitType')?.value || 'price',
+            profitValue: num('profitValue'),
+            rtoMultiplier: num('rtoMultiplier', 2.5),
+            fields: {}
+        };
+        FIELD_NAMES.forEach(name => {
+            data.fields[name] = {
+                type: document.getElementById(name + '_type')?.value || 'price',
+                value: num(name + '_value')
+            };
+        });
+
+        const finalSelling = parseFloat(document.getElementById('finalPrice')?.innerText.replace(/,/g,'')) || 0;
+        const netProfit = parseFloat(document.getElementById('netProfit')?.innerText.replace(/,/g,'')) || 0;
+        const marginPercent = document.getElementById('profitMargin')?.innerText || '0';
+
+        // ----- HEADER (colored bar) -----
+        doc.setFillColor(11, 43, 59);
+        doc.rect(0, 0, pageWidth, 22, 'F');
+        doc.setTextColor(255, 255, 255);
+        doc.setFont('helvetica', 'bold');
+        doc.setFontSize(16);
+        doc.text('WHEELAA PROFESSIONAL PRICING REPORT', pageWidth / 2, 14, { align: 'center' });
+
+        // date on right (no emoji)
+        doc.setFontSize(9);
+        doc.setFont('helvetica', 'normal');
+        const today = new Date().toLocaleDateString('en-IN', { year:'numeric', month:'short', day:'numeric' });
+        doc.text('Date: ' + today, pageWidth - margin, 18, { align: 'right' });
+
+        doc.setTextColor(30, 40, 50);
+        y = 30;
+
+        // ----- PRODUCT INFORMATION (card, no emoji) -----
+        doc.setFillColor(248, 252, 255);
+        doc.setDrawColor(200, 215, 230);
+        doc.roundedRect(margin, y, pageWidth - 2*margin, 38, 3, 3, 'FD');
+        doc.setFontSize(10);
+        doc.setFont('helvetica', 'bold');
+        doc.text('PRODUCT INFORMATION', margin + 5, y + 7);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(9);
+        doc.text(`Title: ${data.productTitle || '--'}`, margin + 8, y + 16);
+        doc.text(`Link: ${data.productLink || '--'}`, margin + 8, y + 25);
+        doc.text(`Cost: ${fmt(data.productCost)}  |  Shipping: ${fmt(data.shippingCost)}`, margin + 8, y + 34);
+        y += 45;
+
+        // ----- COST BREAKDOWN TABLE -----
+        doc.setFontSize(11);
+        doc.setFont('helvetica', 'bold');
+        doc.text('COST BREAKDOWN', margin, y);
+        y += 6;
+
+        const rows = [];
+        // RTO row (keep descriptive, no change)
+        const rtoField = data.fields['RTO'];
+        const rtoType = rtoField?.type || 'price';
+        const rtoVal = rtoField?.value || 0;
+        let rtoDisplayVal = '';
+        if (rtoType === 'percent') {
+            const base = data.productCost * (rtoVal / 100);
+            const multiplied = base * data.rtoMultiplier;
+            rtoDisplayVal = `${rtoVal}% → base ${fmt(base)} ×${data.rtoMultiplier} = ${fmt(multiplied)}`;
+        } else {
+            rtoDisplayVal = `${fmt(rtoVal)} ×${data.rtoMultiplier} = ${fmt(rtoVal * data.rtoMultiplier)}`;
+        }
+        rows.push(['RTO', rtoType === 'percent' ? '%' : 'Rs.', rtoVal, rtoDisplayVal]);
+
+        // other fields (skip RTO) -- UPDATED: remove "(from final)" and "(fixed)", just show amount, no arrow.
+        const otherFields = FIELD_NAMES.filter(n => n !== 'RTO');
+        otherFields.forEach(name => {
+            const f = data.fields[name];
+            if (!f) return;
+            const typeSymbol = f.type === 'percent' ? '%' : 'Rs.';
+            let computed = '';
+            if (f.type === 'percent') {
+                const amt = finalSelling * (f.value / 100);
+                computed = fmt(amt);   // just the formatted amount, no extra text
+            } else {
+                computed = fmt(f.value);
+            }
+            rows.push([name, typeSymbol, f.value, computed]);
+        });
+
+        // gateway
+        const gatewayAmt = finalSelling * (data.gatewayPercent / 100);
+        rows.push(['Payment Gateway', '%', data.gatewayPercent, fmt(gatewayAmt)]); // no arrow
+
+        // profit -- show amount only
+        let profitAmt = (data.profitType === 'percent') ? finalSelling * data.profitValue / 100 : data.profitValue;
+        rows.push(['Target Profit', data.profitType === 'percent' ? '%' : 'Rs.', data.profitValue, fmt(profitAmt)]);
+
+        doc.autoTable({
+            startY: y,
+            head: [['Component', 'Type', 'Input', 'Calculated / Effect']],
+            body: rows,
+            theme: 'plain',
+            styles: { fontSize: 8, cellPadding: 3, lineColor: [210, 220, 230], lineWidth: 0.2 },
+            headStyles: { fillColor: [15, 186, 131], textColor: [255,255,255], fontStyle: 'bold', halign: 'left' },
+            columnStyles: {
+                0: { cellWidth: 50 },
+                1: { cellWidth: 20, halign: 'center' },
+                2: { cellWidth: 25, halign: 'center' },        // INPUT column centered
+                3: { cellWidth: 'auto', halign: 'center' }      // CALC/EFFECT column centered
+            },
+            margin: { left: margin, right: margin },
+            tableLineColor: [200, 215, 230],
+            tableLineWidth: 0.2,
+        });
+
+        const finalY = doc.lastAutoTable.finalY + 8;
+
+        // ----- FINAL RESULTS HIGHLIGHT -----
+        doc.setFillColor(230, 247, 240);
+        doc.setDrawColor(15, 186, 131);
+        doc.roundedRect(margin, finalY, pageWidth - 2*margin, 30, 4, 4, 'FD');
+        doc.setTextColor(6, 95, 70);
+        doc.setFontSize(12);
+        doc.setFont('helvetica', 'bold');
+        doc.text('FINAL SELLING PRICE', margin + 8, finalY + 10);
+        doc.setFontSize(16);
+        doc.text(`${fmt(finalSelling)}`, margin + 8, finalY + 23);
+        doc.setFontSize(10);
+        doc.text(`Net profit: ${fmt(netProfit)}  |  Margin: ${marginPercent}%`, pageWidth - margin - 8, finalY + 23, { align: 'right' });
+
+        // ----- FOOTER (no emoji) -----
+        doc.setFontSize(7);
+        doc.setTextColor(140);
+        doc.text('Generated by Wheelaa Engine · secure import enabled', pageWidth / 2, pageHeight - 8, { align: 'center' });
+
+        // ----- EMBED HIDDEN JSON (tiny white text at bottom left) -----
+        const encoded = btoa(JSON.stringify(data));
+        doc.setTextColor(255, 255, 255);
+        doc.setFontSize(1);
+        doc.text(encoded, 2, pageHeight - 2);
+
+        // ----- FILENAME based on product title (sanitized) -----
+        let baseName = (data.productTitle || 'Wheelaa_Report').trim();
+        // Replace any non-alphanumeric (except space/hyphen) with underscore, then collapse underscores
+        baseName = baseName.replace(/[^\w\s-]/g, '_').replace(/\s+/g, '_').replace(/[_]+/g, '_');
+        if (!baseName || baseName === '_') baseName = 'Wheelaa_Report';
+        doc.save(`Wheelaa_${baseName}.pdf`);
+    };
+
+    // ----- IMPORT PDF (unchanged, works with hidden data) -----
+    function setupImport() {
+        const importInput = document.getElementById('pdfImport');
+        if (!importInput) return;
+        importInput.addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const text = ev.target.result;
+                const b64Match = text.match(/[A-Za-z0-9+/=]{200,}/);
+                if (!b64Match) return alert('No Wheelaa data found in this PDF');
+                try {
+                    const decoded = atob(b64Match[0]);
+                    const parsed = JSON.parse(decoded);
+                    if (parsed.id !== 'WHEELAA_SECURE_V3') return alert('Not a valid Wheelaa report');
+                    
+                    document.getElementById('productTitle').value = parsed.productTitle || '';
+                    document.getElementById('productLink').value = parsed.productLink || '';
+                    document.getElementById('productCost').value = parsed.productCost || 0;
+                    document.getElementById('shippingCost').value = parsed.shippingCost || 0;
+                    document.getElementById('gatewayPercent').value = parsed.gatewayPercent || 0;
+                    document.getElementById('profitType').value = parsed.profitType || 'price';
+                    document.getElementById('profitValue').value = parsed.profitValue || 0;
+                    if (document.getElementById('rtoMultiplier'))
+                        document.getElementById('rtoMultiplier').value = parsed.rtoMultiplier || 2.5;
+
+                    FIELD_NAMES.forEach(name => {
+                        if (parsed.fields && parsed.fields[name]) {
+                            const f = parsed.fields[name];
+                            const typeEl = document.getElementById(name + '_type');
+                            const valEl = document.getElementById(name + '_value');
+                            if (typeEl) typeEl.value = f.type || 'price';
+                            if (valEl) valEl.value = f.value || 0;
+                        }
+                    });
+                    calculate();
+                    alert('✅ PDF data loaded successfully');
+                } catch (err) {
+                    alert('Invalid or corrupted PDF');
+                }
+            };
+            reader.readAsText(file);
+        });
+    }
+
+    // ----- EVENT LISTENERS (all inputs call calculate) -----
+    function attachLiveListeners() {
+        const inputs = [
+            'productCost', 'shippingCost', 'gatewayPercent', 'profitValue',
+            ...FIELD_NAMES.map(n => n + '_value'),
+            'rtoMultiplier'
+        ];
+        inputs.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.addEventListener('input', calculate);
+                el.addEventListener('change', calculate);
+            }
+        });
+
+        const selects = [
+            'profitType',
+            ...FIELD_NAMES.map(n => n + '_type')
+        ];
+        selects.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) el.addEventListener('change', calculate);
+        });
+    }
+
+    // ----- INITIALIZE EVERYTHING -----
+    window.addEventListener('DOMContentLoaded', function() {
+        injectRtoMultiplier();
+        attachLiveListeners();
+
+        const exportBtn = document.getElementById('pdfExportBtn');
+        if (exportBtn) exportBtn.addEventListener('click', window.exportPDF);
+
+        setupImport();
+        calculate();
+    });
+})();
+</script>
+
+<!-- PIN PROTECTION OVERLAY (6-digit, appears on every load) -->
+<style>
+  #pinOverlay {
+    position: fixed;
+    top: 0; left: 0; width: 100%; height: 100%;
+    background: rgba(255,255,255,0.98);
+    backdrop-filter: blur(6px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    font-family: 'Segoe UI', Roboto, sans-serif;
+  }
+  .pin-card {
+    background: white;
+    padding: 2rem 2.5rem;
+    border-radius: 32px;
+    box-shadow: 0 30px 50px rgba(0,30,40,0.2);
+    text-align: center;
+    border: 1px solid #dde7f0;
+    max-width: 360px;
+    width: 90%;
+  }
+  .pin-card h2 {
+    margin: 0 0 0.5rem;
+    color: #0b2b3b;
+    font-weight: 600;
+    font-size: 1.8rem;
+    letter-spacing: -0.02em;
+  }
+  .pin-card p {
+    color: #2c5f7a;
+    margin-bottom: 1.5rem;
+    font-size: 0.9rem;
+  }
+  .pin-card input {
+    width: 100%;
+    padding: 14px 16px;
+    font-size: 1.5rem;
+    letter-spacing: 6px;
+    text-align: center;
+    border: 2px solid #cbd5e1;
+    border-radius: 40px;
+    margin-bottom: 1.2rem;
+    outline: none;
+    font-weight: 600;
+  }
+  .pin-card input:focus {
+    border-color: #0fba83;
+    box-shadow: 0 0 0 3px rgba(15,186,131,0.2);
+  }
+  .pin-card button {
+    background: #0b2b3b;
+    color: white;
+    border: none;
+    padding: 14px 20px;
+    width: 100%;
+    border-radius: 40px;
+    font-weight: 600;
+    font-size: 1.1rem;
+    cursor: pointer;
+    transition: 0.2s;
+  }
+  .pin-card button:hover {
+    background: #1f4e5f;
+  }
+  .error-message {
+    color: #b91c1c;
+    font-size: 0.85rem;
+    margin-top: 0.8rem;
+    min-height: 1.5rem;
+  }
+</style>
+
+<div id="pinOverlay">
+  <div class="pin-card">
+    <h2>🔐 WHEELAA</h2>
+    <p>Enter 6‑digit PIN to access calculator</p>
+    <input type="password" id="pinInput" maxlength="6" inputmode="numeric" pattern="\d*" placeholder="••••••">
+    <button id="pinSubmit">UNLOCK</button>
+    <div id="pinError" class="error-message"></div>
+  </div>
+</div>
+
+<script>
+  (function() {
+    const overlay = document.getElementById('pinOverlay');
+    const pinInput = document.getElementById('pinInput');
+    const pinSubmit = document.getElementById('pinSubmit');
+    const pinError = document.getElementById('pinError');
+    const CORRECT_PIN = '948106';
+
+    // Unlock function – hides overlay
+    function unlock() {
+      overlay.style.display = 'none';
+    }
+
+    // Validate entered PIN
+    function checkPin() {
+      const entered = pinInput.value.trim();
+      if (entered === CORRECT_PIN) {
+        pinError.textContent = '';
+        unlock();
+      } else {
+        pinError.textContent = '❌ Incorrect PIN';
+        pinInput.value = '';   // clear for security
+        pinInput.focus();
+      }
+    }
+
+    // Trigger check on button click
+    pinSubmit.addEventListener('click', checkPin);
+
+    // Also allow pressing "Enter" in the input field
+    pinInput.addEventListener('keypress', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        checkPin();
+      }
+    });
+
+    // Restrict to digits only (optional, but helps)
+    pinInput.addEventListener('input', function() {
+      this.value = this.value.replace(/[^0-9]/g, '');
+    });
+
+    // Keep focus on the input (especially after refresh)
+    pinInput.focus();
+  })();
+</script>
+
+<script>
+(function() {
+  'use strict';
+
+  // ---- simplify on‑screen texts ----
+  function simplifyUI() {
+    // main heading
+    const h1 = document.querySelector('h1');
+    if (h1) h1.innerHTML = '⚙️ Wheelaa Price Calculator';
+
+    // export button
+    const btn = document.getElementById('pdfExportBtn');
+    if (btn) btn.textContent = '📄 DOWNLOAD PDF REPORT';
+
+    // pin overlay heading
+    const pinH2 = document.querySelector('#pinOverlay .pin-card h2');
+    if (pinH2) pinH2.innerHTML = '🔐 Wheelaa';
+  }
+
+  // ---- override PDF function with cleaner language ----
+  function newExportPDF() {
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF();
+    const pageWidth = doc.internal.pageSize.getWidth();
+    const pageHeight = doc.internal.pageSize.getHeight();
+    const margin = 14;
+    let y = margin + 5;
+
+    const fmt = (val) => 'Rs. ' + new Intl.NumberFormat('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(val).replace('₹', '').trim();
+
+    // collect data (same as original)
+    const data = {
+      id: 'WHEELAA_SECURE_V3',
+      productTitle: document.getElementById('productTitle')?.value || '',
+      productLink: document.getElementById('productLink')?.value || '',
+      productCost: parseFloat(document.getElementById('productCost')?.value) || 0,
+      shippingCost: parseFloat(document.getElementById('shippingCost')?.value) || 0,
+      gatewayPercent: parseFloat(document.getElementById('gatewayPercent')?.value) || 0,
+      profitType: document.getElementById('profitType')?.value || 'price',
+      profitValue: parseFloat(document.getElementById('profitValue')?.value) || 0,
+      rtoMultiplier: parseFloat(document.getElementById('rtoMultiplier')?.value) || 2.5,
+      fields: {}
+    };
+    const FIELD_NAMES = ["RTO","Affiliate Share","SGST","GST","Abandoned Email Discount","Store Discount","Extra Discount"];
+    FIELD_NAMES.forEach(name => {
+      data.fields[name] = {
+        type: document.getElementById(name + '_type')?.value || 'price',
+        value: parseFloat(document.getElementById(name + '_value')?.value) || 0
+      };
+    });
+
+    const finalSelling = parseFloat(document.getElementById('finalPrice')?.innerText.replace(/,/g,'')) || 0;
+    const netProfit = parseFloat(document.getElementById('netProfit')?.innerText.replace(/,/g,'')) || 0;
+    const marginPercent = document.getElementById('profitMargin')?.innerText || '0';
+
+    // ----- header (simpler) -----
+    doc.setFillColor(11, 43, 59);
+    doc.rect(0, 0, pageWidth, 22, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(16);
+    doc.text('Wheelaa Price Calculator Report', pageWidth / 2, 14, { align: 'center' });
+
+    doc.setFontSize(9);
+    doc.setFont('helvetica', 'normal');
+    const today = new Date().toLocaleDateString('en-IN', { year:'numeric', month:'short', day:'numeric' });
+    doc.text('Date: ' + today, pageWidth - margin, 18, { align: 'right' });
+
+    doc.setTextColor(30, 40, 50);
+    y = 30;
+
+    // product info (same)
+    doc.setFillColor(248, 252, 255);
+    doc.setDrawColor(200, 215, 230);
+    doc.roundedRect(margin, y, pageWidth - 2*margin, 38, 3, 3, 'FD');
+    doc.setFontSize(10);
+    doc.setFont('helvetica', 'bold');
+    doc.text('PRODUCT INFORMATION', margin + 5, y + 7);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(9);
+    doc.text(`Title: ${data.productTitle || '--'}`, margin + 8, y + 16);
+    doc.text(`Link: ${data.productLink || '--'}`, margin + 8, y + 25);
+    doc.text(`Cost: ${fmt(data.productCost)}  |  Shipping: ${fmt(data.shippingCost)}`, margin + 8, y + 34);
+    y += 45;
+
+    // cost breakdown table (identical logic, only header text is unchanged – it's fine)
+    doc.setFontSize(11);
+    doc.setFont('helvetica', 'bold');
+    doc.text('COST BREAKDOWN', margin, y);
+    y += 6;
+
+    const rows = [];
+    const rtoField = data.fields['RTO'];
+    const rtoType = rtoField?.type || 'price';
+    const rtoVal = rtoField?.value || 0;
+    if (rtoType === 'percent') {
+      const base = data.productCost * (rtoVal / 100);
+      const multiplied = base * data.rtoMultiplier;
+      rows.push(['RTO', '%', rtoVal, `${fmt(multiplied)}`]);
+    } else {
+      rows.push(['RTO', 'Rs.', rtoVal, `${fmt(rtoVal * data.rtoMultiplier)}`]);
+    }
+
+    const otherFields = FIELD_NAMES.filter(n => n !== 'RTO');
+    otherFields.forEach(name => {
+      const f = data.fields[name];
+      if (!f) return;
+      const typeSymbol = f.type === 'percent' ? '%' : 'Rs.';
+      let computed = '';
+      if (f.type === 'percent') {
+        computed = fmt(finalSelling * (f.value / 100));
+      } else {
+        computed = fmt(f.value);
+      }
+      rows.push([name, typeSymbol, f.value, computed]);
+    });
+
+    const gatewayAmt = finalSelling * (data.gatewayPercent / 100);
+    rows.push(['Payment Gateway', '%', data.gatewayPercent, fmt(gatewayAmt)]);
+
+    let profitAmt = (data.profitType === 'percent') ? finalSelling * data.profitValue / 100 : data.profitValue;
+    rows.push(['Target Profit', data.profitType === 'percent' ? '%' : 'Rs.', data.profitValue, fmt(profitAmt)]);
+
+    doc.autoTable({
+      startY: y,
+      head: [['Component', 'Type', 'Input', 'Calculated']],
+      body: rows,
+      theme: 'plain',
+      styles: { fontSize: 8, cellPadding: 3, lineColor: [210, 220, 230], lineWidth: 0.2 },
+      headStyles: { fillColor: [15, 186, 131], textColor: [255,255,255], fontStyle: 'bold', halign: 'left' },
+      columnStyles: {
+        0: { cellWidth: 50 },
+        1: { cellWidth: 20, halign: 'center' },
+        2: { cellWidth: 25, halign: 'center' },
+        3: { cellWidth: 'auto', halign: 'center' }
+      },
+      margin: { left: margin, right: margin },
+      tableLineColor: [200, 215, 230],
+      tableLineWidth: 0.2,
+    });
+
+    const finalY = doc.lastAutoTable.finalY + 8;
+
+    // final results
+    doc.setFillColor(230, 247, 240);
+    doc.setDrawColor(15, 186, 131);
+    doc.roundedRect(margin, finalY, pageWidth - 2*margin, 30, 4, 4, 'FD');
+    doc.setTextColor(6, 95, 70);
+    doc.setFontSize(12);
+    doc.setFont('helvetica', 'bold');
+    doc.text('FINAL SELLING PRICE', margin + 8, finalY + 10);
+    doc.setFontSize(16);
+    doc.text(`${fmt(finalSelling)}`, margin + 8, finalY + 23);
+    doc.setFontSize(10);
+    doc.text(`Net profit: ${fmt(netProfit)}  |  Margin: ${marginPercent}%`, pageWidth - margin - 8, finalY + 23, { align: 'right' });
+
+    // footer (minor simplification)
+    doc.setFontSize(7);
+    doc.setTextColor(140);
+    doc.text('Generated by Wheelaa · secure import enabled', pageWidth / 2, pageHeight - 8, { align: 'center' });
+
+    // hidden json (unchanged)
+    const encoded = btoa(JSON.stringify(data));
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(1);
+    doc.text(encoded, 2, pageHeight - 2);
+
+    let baseName = (data.productTitle || 'Wheelaa_Report').trim();
+    baseName = baseName.replace(/[^\w\s-]/g, '_').replace(/\s+/g, '_').replace(/[_]+/g, '_');
+    if (!baseName || baseName === '_') baseName = 'Wheelaa_Report';
+    doc.save(`Wheelaa_${baseName}.pdf`);
+  }
+
+  // apply UI changes and override the export function
+  simplifyUI();
+  window.exportPDF = newExportPDF;  // replace original
+})();
+</script>
+</body>
+</html>
